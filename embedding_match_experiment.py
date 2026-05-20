@@ -363,3 +363,81 @@ def build_embedding_index(records):
     else:
         print(f"All {len(records)} records reused from Chroma cache (no API calls).")
     return collection
+
+
+def find_top_matches(source_record_id, collection, top_k=5):
+    """Return the top-k most similar records to one source record.
+
+    Retrieval is EMBEDDINGS-ONLY: it uses cosine similarity over the OpenAI
+    embeddings stored in ChromaDB. No amount / invoice-number / date / vendor
+    scoring is applied. The source record itself is excluded from results.
+    similarity_score is reported as (1 - cosine_distance).
+    """
+    source = collection.get(
+        ids=[source_record_id],
+        include=["embeddings", "metadatas"],
+    )
+    if not source["ids"]:
+        raise ValueError(f"Source record '{source_record_id}' not found in index.")
+    source_embedding = source["embeddings"][0]
+    source_meta = source["metadatas"][0]
+
+    # Query one extra result so we can drop the source record itself.
+    result = collection.query(
+        query_embeddings=[source_embedding],
+        n_results=top_k + 1,
+    )
+
+    matches = []
+    for rid, distance, meta in zip(
+        result["ids"][0], result["distances"][0], result["metadatas"][0]
+    ):
+        if rid == source_record_id:
+            continue  # exclude self
+        matches.append({
+            "rank": len(matches) + 1,
+            "record_id": rid,
+            "document_type": meta.get("document_type", ""),
+            "similarity_score": round(1 - distance, 4),
+            "description": meta.get("description", ""),
+            "total_amount": meta.get("total_amount", ""),
+        })
+        if len(matches) == top_k:
+            break
+
+    return {
+        "source_record": {
+            "record_id": source_record_id,
+            "document_type": source_meta.get("document_type", ""),
+            "description": source_meta.get("description", ""),
+            "total_amount": source_meta.get("total_amount", ""),
+        },
+        "top_matches": matches,
+    }
+
+
+def run_tests():
+    """Run all six test scenarios and print JSON-like results.
+
+    This is an EMBEDDINGS-ONLY experiment. The results show what cosine
+    similarity over embeddings retrieves, with NO rule-based scoring. The
+    purpose is to observe — before building Approach 2 (hybrid) and Approach
+    3 — whether embeddings alone surface good candidate matches.
+    """
+    records = create_dataset()
+    collection = build_embedding_index(records)
+
+    print("\n" + "=" * 72)
+    print("EMBEDDINGS-ONLY MATCHING EXPERIMENT — RESULTS")
+    print(f"Model: {EMBEDDING_MODEL}  |  Retrieval: cosine similarity only")
+    print("No amount / invoice-number / date / vendor scoring is applied.")
+    print("=" * 72)
+
+    for source_id, label in TEST_CASES:
+        print(f"\n### TEST: {label}")
+        result = find_top_matches(source_id, collection, top_k=5)
+        print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    run_tests()
