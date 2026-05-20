@@ -27,6 +27,9 @@ import sys
 
 from dotenv import load_dotenv
 
+import chromadb
+from openai import OpenAI
+
 load_dotenv()
 
 # Embedding model is configurable via the EMBEDDING_MODEL env var.
@@ -275,3 +278,88 @@ TEST_CASES = [
     ("rcpt_4001_line_001",
      "Receipt related to an invoice payment"),
 ]
+
+
+def _get_openai_client():
+    """Return an OpenAI client, failing fast with a clear message if unconfigured."""
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        sys.exit(
+            "ERROR: OPENAI_API_KEY not found.\n"
+            "Copy .env.example to .env and add your real OpenAI API key."
+        )
+    return OpenAI(api_key=api_key)
+
+
+def get_embedding(text):
+    """Return the embedding vector for a single text string."""
+    return get_embeddings([text])[0]
+
+
+def get_embeddings(texts):
+    """Return embedding vectors for a list of texts in one batched API call.
+
+    Uses the OpenAI model named by EMBEDDING_MODEL (default
+    text-embedding-3-small). Fails fast with a clear message on any API error.
+    """
+    client = _get_openai_client()
+    try:
+        response = client.embeddings.create(model=EMBEDDING_MODEL, input=texts)
+    except Exception as exc:  # network / auth / quota errors
+        sys.exit(f"ERROR: OpenAI embeddings request failed: {exc}")
+    return [item.embedding for item in response.data]
+
+
+def _text_hash(text):
+    """Stable hash of embedding text + model, used to cache-invalidate Chroma."""
+    return hashlib.sha256(f"{EMBEDDING_MODEL}\n{text}".encode("utf-8")).hexdigest()
+
+
+def build_embedding_index(records):
+    """Embed all records and store them in a persistent ChromaDB collection.
+
+    The collection uses cosine space. Records already stored with a matching
+    text+model hash are reused (no API call), so re-runs are free unless a
+    record's text or the model changed.
+    """
+    client = chromadb.PersistentClient(path=CHROMA_DIR)
+    collection = client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        metadata={"hnsw:space": "cosine"},  # cosine similarity for retrieval
+    )
+
+    existing = collection.get()
+    existing_hash = {
+        rid: (md or {}).get("text_hash")
+        for rid, md in zip(existing["ids"], existing["metadatas"] or [])
+    }
+
+    ids, embed_texts, documents, metadatas = [], [], [], []
+    for rec in records:
+        text = record_to_embedding_text(rec)
+        text_hash = _text_hash(text)
+        if existing_hash.get(rec["record_id"]) == text_hash:
+            continue  # already embedded with current text + model
+        ids.append(rec["record_id"])
+        embed_texts.append(text)
+        documents.append(text)
+        total = rec.get("total_amount")
+        metadatas.append({
+            "text_hash": text_hash,
+            "document_type": rec.get("document_type", ""),
+            # Chroma metadata cannot be None — fall back to "" / line item.
+            "description": rec.get("description") or rec.get("line_item_description") or "",
+            "total_amount": total if isinstance(total, (int, float)) else "",
+        })
+
+    if ids:
+        embeddings = get_embeddings(embed_texts)
+        collection.upsert(
+            ids=ids, embeddings=embeddings,
+            documents=documents, metadatas=metadatas,
+        )
+        print(f"Embedded {len(ids)} new/changed record(s); "
+              f"{len(records) - len(ids)} reused from Chroma cache.")
+    else:
+        print(f"All {len(records)} records reused from Chroma cache (no API calls).")
+    return collection
