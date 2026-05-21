@@ -1,0 +1,116 @@
+"""
+Reconciliation & line-matching embeddings experiment.
+
+WHAT THIS IS
+------------
+Tests whether OpenAI vector embeddings, used ALONE with cosine similarity,
+can retrieve correct matches for two real-world AI matching modes:
+
+  MODE A (line-to-document): a credit card statement line item is matched
+  against a WHOLE invoice document (header + all line items, embedded as a
+  single blob). This is the reconciliation use case.
+
+  MODE B (line-to-line): a delivery order line item is matched against an
+  invoice line item, one row at a time.
+
+This is EMBEDDINGS-ONLY: numeric fields appear only as text inside the
+embedding input; there is NO amount / invoice-number / date / vendor scoring.
+Each query carries a labeled ground-truth answer, so accuracy is auto-scored.
+
+Sibling experiment to embedding_match_experiment.py (invoice/SOA matching).
+"""
+
+
+def create_mode_a_dataset():
+    """Mode A — line-to-document (reconciliation).
+
+    Queries are credit card statement lines (terse: merchant, date, amount).
+    Targets are invoices, each embedded later as one whole-document blob.
+    Each query carries `expected_invoice_id` (None = deliberate no-match).
+    """
+    queries = [
+        {"record_id": "cc_line_001", "date": "2026-05-10",
+         "merchant": "ABC TRADERS PMT", "amount": 250000, "currency": "PKR",
+         "expected_invoice_id": "inv_doc_001"},
+        {"record_id": "cc_line_002", "date": "2026-05-03",
+         "merchant": "AMZN MKTP US*2K4Q1", "amount": 540.00, "currency": "USD",
+         "expected_invoice_id": "inv_doc_002"},
+        {"record_id": "cc_line_003", "date": "2026-04-20",
+         "merchant": "METRO SUPPLIES", "amount": 80000, "currency": "PKR",
+         "expected_invoice_id": "inv_doc_003"},
+        {"record_id": "cc_line_004", "date": "2026-02-14",
+         "merchant": "GREEN FOODS CATERING", "amount": 650.00,
+         "currency": "USD", "expected_invoice_id": "inv_doc_004"},
+        {"record_id": "cc_line_005", "date": "2026-03-01",
+         "merchant": "TECHWORLD ONLINE", "amount": 250000, "currency": "PKR",
+         "expected_invoice_id": "inv_doc_005"},
+        {"record_id": "cc_line_006", "date": "2026-05-15",
+         "merchant": "OFFICE DEPOT #1182", "amount": 60000, "currency": "PKR",
+         "expected_invoice_id": "inv_doc_007"},
+        {"record_id": "cc_line_007", "date": "2026-05-05",
+         "merchant": "CITY POWER UTILITY", "amount": 35000, "currency": "PKR",
+         "expected_invoice_id": "inv_doc_006"},
+        {"record_id": "cc_line_008", "date": "2026-05-01",
+         "merchant": "MONTHLY CARD FEE", "amount": 1500, "currency": "PKR",
+         "expected_invoice_id": None},
+        {"record_id": "cc_line_009", "date": "2026-05-03",
+         "merchant": "FX INTL TXN FEE", "amount": 45, "currency": "USD",
+         "expected_invoice_id": None},
+        {"record_id": "cc_line_010", "date": "2026-05-22",
+         "merchant": "OFFICE DEPOT #1182", "amount": 65000, "currency": "PKR",
+         "expected_invoice_id": "inv_doc_007"},
+    ]
+    targets = [
+        {"record_id": "inv_doc_001", "vendor_name": "ABC Traders",
+         "customer_name": "XYZ Company", "invoice_number": "INV-10231",
+         "date": "2026-05-10", "total_amount": 250000, "currency": "PKR",
+         "line_items": [
+             {"description": "HP Laptop 15 inch Core i5, 8GB RAM, 512GB SSD",
+              "quantity": 2, "unit_price": 125000, "amount": 250000},
+         ]},
+        {"record_id": "inv_doc_002", "vendor_name": "Amazon Web Services",
+         "customer_name": "XYZ Company", "invoice_number": "AWS-558120",
+         "date": "2026-05-01", "total_amount": 540.00, "currency": "USD",
+         "line_items": [
+             {"description": "Cloud hosting - EC2 compute, May 2026",
+              "quantity": 1, "unit_price": 420.00, "amount": 420.00},
+             {"description": "Cloud storage - S3, May 2026",
+              "quantity": 1, "unit_price": 120.00, "amount": 120.00},
+         ]},
+        {"record_id": "inv_doc_003", "vendor_name": "Metro Supplies",
+         "customer_name": "XYZ Company", "invoice_number": "INV-1005",
+         "date": "2026-04-20", "total_amount": 80000, "currency": "PKR",
+         "line_items": [
+             {"description": "A4 80gsm printing paper, 5 reams per carton",
+              "quantity": 20, "unit_price": 4000, "amount": 80000},
+         ]},
+        {"record_id": "inv_doc_004", "vendor_name": "Green Foods",
+         "customer_name": "Cafe Bistro", "invoice_number": "INV-88002",
+         "date": "2026-02-14", "total_amount": 180000, "currency": "PKR",
+         "line_items": [
+             {"description": "Full-day catering for 100 guests",
+              "quantity": 1, "unit_price": 180000, "amount": 180000},
+         ]},
+        {"record_id": "inv_doc_005", "vendor_name": "Tech World",
+         "customer_name": "ABC Corp", "invoice_number": "INV-77001",
+         "date": "2026-03-01", "total_amount": 250000, "currency": "PKR",
+         "line_items": [
+             {"description": "Logitech wireless mouse and keyboard combo",
+              "quantity": 50, "unit_price": 5000, "amount": 250000},
+         ]},
+        {"record_id": "inv_doc_006", "vendor_name": "City Power Co",
+         "customer_name": "XYZ Company", "invoice_number": "CPC-300912",
+         "date": "2026-05-04", "total_amount": 35000, "currency": "PKR",
+         "line_items": [
+             {"description": "Electricity consumption charges, April 2026",
+              "quantity": 1, "unit_price": 35000, "amount": 35000},
+         ]},
+        {"record_id": "inv_doc_007", "vendor_name": "Office Depot",
+         "customer_name": "XYZ Company", "invoice_number": "OD-44120",
+         "date": "2026-05-15", "total_amount": 125000, "currency": "PKR",
+         "line_items": [
+             {"description": "Ergonomic mesh office chair with lumbar support",
+              "quantity": 5, "unit_price": 25000, "amount": 125000},
+         ]},
+    ]
+    return {"queries": queries, "targets": targets}
