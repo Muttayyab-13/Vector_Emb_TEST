@@ -219,3 +219,35 @@ def record_to_text(record):
             continue
         lines.append(f"{label}: {value}")
     return "\n".join(lines)
+
+
+# Header fields emitted for a whole-invoice document blob, in order.
+_INVOICE_HEADER_LABELS = [
+    ("vendor_name", "Vendor"),
+    ("customer_name", "Customer"),
+    ("invoice_number", "Invoice number"),
+    ("date", "Date"),
+    ("total_amount", "Total amount"),
+    ("currency", "Currency"),
+]
+
+
+def invoice_to_document_text(invoice):
+    """Convert a whole invoice into one embedding-text blob (Mode A target).
+
+    The blob is the invoice header followed by every line item, so a terse
+    credit card statement line can be matched against the full document.
+    """
+    lines = ["Document type: invoice"]
+    for key, label in _INVOICE_HEADER_LABELS:
+        value = invoice.get(key)
+        if value is None or value == "":
+            continue
+        lines.append(f"{label}: {value}")
+    lines.append("Line items:")
+    for item in invoice.get("line_items", []):
+        lines.append(
+            f"- {item['description']}, quantity {item['quantity']}, "
+            f"unit price {item['unit_price']}, amount {item['amount']}"
+        )
+    return "\n".join(lines)

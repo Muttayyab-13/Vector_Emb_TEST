@@ -62,3 +62,23 @@ def test_record_to_text_skips_empty_fields():
     text = record_to_text(record)
     assert "Merchant: ACME" in text
     assert "Currency:" not in text
+
+
+from reconciliation_match_experiment import invoice_to_document_text
+
+
+def test_invoice_document_text_includes_header():
+    inv = create_mode_a_dataset()["targets"][0]  # inv_doc_001
+    text = invoice_to_document_text(inv)
+    assert "Vendor: ABC Traders" in text
+    assert "Invoice number: INV-10231" in text
+    assert "Total amount: 250000" in text
+
+
+def test_invoice_document_text_includes_every_line_item():
+    # inv_doc_002 has two line items — both must appear in the blob.
+    inv = next(t for t in create_mode_a_dataset()["targets"]
+               if t["record_id"] == "inv_doc_002")
+    text = invoice_to_document_text(inv)
+    for line_item in inv["line_items"]:
+        assert line_item["description"] in text
