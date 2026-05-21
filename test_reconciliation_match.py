@@ -125,3 +125,14 @@ def test_evaluate_query_no_match_wrong_when_above_threshold():
     result = evaluate_query(None, matches, threshold=0.35)
     assert result["predicted_no_match"] is False
     assert result["hit_top1"] is False
+
+
+def test_evaluate_query_real_id_suppressed_by_threshold():
+    # Expected id IS in the ranked matches, but its score is below threshold,
+    # so the prediction is "no match" and neither hit credit is given.
+    matches = [{"record_id": "a", "score": 0.25},
+               {"record_id": "b", "score": 0.10}]
+    result = evaluate_query("a", matches, threshold=0.35)
+    assert result["predicted_no_match"] is True
+    assert result["hit_top1"] is False
+    assert result["hit_top3"] is False
