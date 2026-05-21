@@ -82,3 +82,46 @@ def test_invoice_document_text_includes_every_line_item():
     text = invoice_to_document_text(inv)
     for line_item in inv["line_items"]:
         assert line_item["description"] in text
+
+
+from reconciliation_match_experiment import evaluate_query
+
+
+def test_evaluate_query_hit_at_top1():
+    matches = [{"record_id": "a", "score": 0.90},
+               {"record_id": "b", "score": 0.50}]
+    result = evaluate_query("a", matches, threshold=0.35)
+    assert result["hit_top1"] is True
+    assert result["hit_top3"] is True
+
+
+def test_evaluate_query_hit_at_top3_not_top1():
+    matches = [{"record_id": "x", "score": 0.90},
+               {"record_id": "y", "score": 0.80},
+               {"record_id": "a", "score": 0.60}]
+    result = evaluate_query("a", matches, threshold=0.35)
+    assert result["hit_top1"] is False
+    assert result["hit_top3"] is True
+
+
+def test_evaluate_query_miss():
+    matches = [{"record_id": "x", "score": 0.90},
+               {"record_id": "y", "score": 0.80}]
+    result = evaluate_query("a", matches, threshold=0.35)
+    assert result["hit_top1"] is False
+    assert result["hit_top3"] is False
+
+
+def test_evaluate_query_no_match_correct_when_below_threshold():
+    matches = [{"record_id": "x", "score": 0.20}]
+    result = evaluate_query(None, matches, threshold=0.35)
+    assert result["predicted_no_match"] is True
+    assert result["hit_top1"] is True
+    assert result["hit_top3"] is True
+
+
+def test_evaluate_query_no_match_wrong_when_above_threshold():
+    matches = [{"record_id": "x", "score": 0.80}]
+    result = evaluate_query(None, matches, threshold=0.35)
+    assert result["predicted_no_match"] is False
+    assert result["hit_top1"] is False

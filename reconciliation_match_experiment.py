@@ -20,6 +20,10 @@ Each query carries a labeled ground-truth answer, so accuracy is auto-scored.
 Sibling experiment to embedding_match_experiment.py (invoice/SOA matching).
 """
 
+# Best-similarity below this is reported as "no match". Placeholder value —
+# tune after the first run by inspecting the printed scores.
+NO_MATCH_THRESHOLD = 0.35
+
 
 def create_mode_a_dataset():
     """Mode A — line-to-document (reconciliation).
@@ -251,3 +255,29 @@ def invoice_to_document_text(invoice):
             f"unit price {item['unit_price']}, amount {item['amount']}"
         )
     return "\n".join(lines)
+
+
+def evaluate_query(expected_id, ranked_matches, threshold=NO_MATCH_THRESHOLD):
+    """Score one query's retrieved matches against its ground-truth answer.
+
+    `ranked_matches` is a list of {"record_id", "score"} dicts, best first.
+    If the best score is below `threshold` the prediction is "no match".
+    For a query whose `expected_id` is None, predicting no-match is correct.
+    Returns a dict with `hit_top1`, `hit_top3`, and `predicted_no_match`.
+    """
+    best_score = ranked_matches[0]["score"] if ranked_matches else 0.0
+    predicted_no_match = best_score < threshold
+    top1_ids = [m["record_id"] for m in ranked_matches[:1]]
+    top3_ids = [m["record_id"] for m in ranked_matches[:3]]
+
+    if expected_id is None:
+        return {
+            "hit_top1": predicted_no_match,
+            "hit_top3": predicted_no_match,
+            "predicted_no_match": predicted_no_match,
+        }
+    return {
+        "hit_top1": (not predicted_no_match) and expected_id in top1_ids,
+        "hit_top3": (not predicted_no_match) and expected_id in top3_ids,
+        "predicted_no_match": predicted_no_match,
+    }
