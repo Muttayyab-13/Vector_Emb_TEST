@@ -313,6 +313,11 @@ def _summary(record):
     return " | ".join(parts) if parts else record["record_id"]
 
 
+def _indent(text, prefix="      "):
+    """Indent every line of a (possibly multi-line) string for nested printing."""
+    return "\n".join(prefix + line for line in text.splitlines())
+
+
 def build_index(entries, collection_name):
     """Embed entries and persist them to a ChromaDB collection (cosine space).
 
@@ -362,7 +367,8 @@ def find_matches(collection, query_record_id, top_k=5):
 
     Retrieval is embeddings-only cosine similarity. The `where` filter keeps
     only role=target records, so a query never matches itself or another query.
-    similarity_score is reported as (1 - cosine_distance).
+    similarity_score is reported as (1 - cosine_distance). Each match carries
+    its full embedding `text` so the caller can print what was matched.
     """
     src = collection.get(ids=[query_record_id], include=["embeddings"])
     if not src["ids"]:
@@ -373,16 +379,19 @@ def find_matches(collection, query_record_id, top_k=5):
         query_embeddings=[embedding],
         n_results=top_k,
         where={"role": "target"},
+        include=["documents", "distances", "metadatas"],
     )
 
     matches = []
-    for rid, distance, meta in zip(
-        result["ids"][0], result["distances"][0], result["metadatas"][0]
+    for rid, distance, document, meta in zip(
+        result["ids"][0], result["distances"][0],
+        result["documents"][0], result["metadatas"][0],
     ):
         matches.append({
             "record_id": rid,
             "score": round(1 - distance, 4),
             "summary": meta.get("summary", ""),
+            "text": document,
         })
     return matches
 
@@ -426,16 +435,32 @@ def run_mode(mode_label, dataset, expected_key, collection_name):
         hits_top1 += int(verdict["hit_top1"])
         hits_top3 += int(verdict["hit_top3"])
 
-        status = "HIT " if verdict["hit_top1"] else (
-            "top3" if verdict["hit_top3"] else "MISS")
-        print(f"\n[{status}] {q['record_id']}: {_summary(q)}")
-        print(f"  expected: {expected_id}")
+        if verdict["hit_top1"]:
+            status = "HIT — expected match retrieved at rank 1"
+        elif verdict["hit_top3"]:
+            status = "PARTIAL — expected match retrieved within top 3"
+        else:
+            status = "MISS — expected match not in top 3"
+
+        print("\n" + "-" * 72)
+        print(f"QUERY  {q['record_id']}   [{status}]")
+        print("\n  INPUT RECORD (what we are matching FROM):")
+        print(_indent(record_to_text(q)))
+        if expected_id is None:
+            print("\n  EXPECTED MATCH: none — this line is not expected to "
+                  "match any record")
+        else:
+            print(f"\n  EXPECTED MATCH: {expected_id}")
         if verdict["predicted_no_match"]:
-            print(f"  predicted: NO MATCH (best score below {NO_MATCH_THRESHOLD})")
+            print(f"  PREDICTION: no match (best similarity below "
+                  f"NO_MATCH_THRESHOLD = {NO_MATCH_THRESHOLD})")
+
+        print(f"\n  TOP {len(matches)} RETRIEVED MATCHES (what we matched TO):")
         for rank, m in enumerate(matches, start=1):
-            mark = "  <-- expected" if m["record_id"] == expected_id else ""
-            print(f"  {rank}. {m['score']:.4f}  {m['record_id']}  "
-                  f"{m['summary']}{mark}")
+            mark = "   <== EXPECTED MATCH" if m["record_id"] == expected_id else ""
+            print(f"\n    #{rank}  similarity {m['score']:.4f}  "
+                  f"record {m['record_id']}{mark}")
+            print(_indent(m["text"], prefix="        "))
 
     n = len(queries)
     print(f"\n--- {mode_label} summary ---")
