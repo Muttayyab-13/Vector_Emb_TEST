@@ -66,3 +66,35 @@ For each of the six test scenarios, check the printed `top_matches`:
 **Expected conclusion:** embeddings work well for semantic description
 similarity but are unreliable for exact invoice numbers, amounts, dates, and
 reconciliation. That motivates the later hybrid approaches.
+
+## Reconciliation & line-matching experiment
+
+`reconciliation_match_experiment.py` is a sibling experiment that tests the
+client's two real-world matching modes, with **auto-scored accuracy**:
+
+- **Mode A — line-to-document (reconciliation):** each credit card statement
+  line is matched against a *whole invoice document* (header + all line items
+  embedded as one blob). Watch how a terse merchant string (`AMZN MKTP
+  US*2K4Q1`) does or does not reach the right invoice, and how partial
+  payments and FX (USD line vs PKR invoice) behave.
+- **Mode B — line-to-line:** each delivery order line is matched against an
+  invoice line. Watch reworded, abbreviated, and near-duplicate items
+  (8GB vs 16GB RAM).
+
+Run it:
+
+```bash
+python reconciliation_match_experiment.py
+```
+
+It prints, per query, the top-5 retrieved matches with similarity scores and a
+`HIT` / `top3` / `MISS` status, then **top-1 and top-3 hit rates** per mode.
+Credit card lines with no matching invoice (e.g. a card fee) are handled by
+`NO_MATCH_THRESHOLD` — tune that constant after the first run by inspecting
+the printed scores.
+
+Unit tests (no API key needed):
+
+```bash
+pytest test_reconciliation_match.py -v
+```
