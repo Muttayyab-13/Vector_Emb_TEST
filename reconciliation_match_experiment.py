@@ -114,3 +114,73 @@ def create_mode_a_dataset():
          ]},
     ]
     return {"queries": queries, "targets": targets}
+
+
+def create_mode_b_dataset():
+    """Mode B — line-to-line.
+
+    Queries are delivery order line items; targets are invoice line items.
+    Each query carries `expected_invoice_line_id`. The data deliberately mixes
+    easy matches with reworded, abbreviated, and near-duplicate hard cases.
+    """
+    queries = [
+        {"record_id": "do_line_001",
+         "description": "HP Laptop 15in Core i5 8GB/512GB SSD",
+         "quantity": 2, "unit": "pcs",
+         "expected_invoice_line_id": "inv_line_001"},
+        {"record_id": "do_line_002",
+         "description": "HP Laptop 15in Core i7 16GB/1TB SSD",
+         "quantity": 1, "unit": "pcs",
+         "expected_invoice_line_id": "inv_line_002"},
+        {"record_id": "do_line_003",
+         "description": "Dell Mon. 24in FHD LED",
+         "quantity": 3, "unit": "pcs",
+         "expected_invoice_line_id": "inv_line_003"},
+        {"record_id": "do_line_004",
+         "description": "Office chair, ergonomic mesh w/ lumbar",
+         "quantity": 8, "unit": "pcs",
+         "expected_invoice_line_id": "inv_line_004"},
+        {"record_id": "do_line_005",
+         "description": "Printing paper A4 80gsm (carton of 5 reams)",
+         "quantity": 20, "unit": "cartons",
+         "expected_invoice_line_id": "inv_line_005"},
+        {"record_id": "do_line_006",
+         "description": "Wireless mouse + keyboard combo (Logitech)",
+         "quantity": 50, "unit": "sets",
+         "expected_invoice_line_id": "inv_line_006"},
+        {"record_id": "do_line_007",
+         "description": "Laptop charger USB-C 65 watt",
+         "quantity": 5, "unit": "pcs",
+         "expected_invoice_line_id": "inv_line_007"},
+        {"record_id": "do_line_008",
+         "description": "HDMI cable 2 metre 4K",
+         "quantity": 15, "unit": "pcs",
+         "expected_invoice_line_id": "inv_line_008"},
+    ]
+    targets = [
+        {"record_id": "inv_line_001",
+         "description": "HP Laptop 15 inch Core i5, 8GB RAM, 512GB SSD",
+         "quantity": 2, "unit_price": 125000, "amount": 250000},
+        {"record_id": "inv_line_002",
+         "description": "HP Laptop 15 inch Core i7, 16GB RAM, 1TB SSD",
+         "quantity": 1, "unit_price": 180000, "amount": 180000},
+        {"record_id": "inv_line_003",
+         "description": "Dell 24 inch Full HD LED Monitor",
+         "quantity": 3, "unit_price": 15000, "amount": 45000},
+        {"record_id": "inv_line_004",
+         "description": "Ergonomic mesh office chair with lumbar support",
+         "quantity": 10, "unit_price": 25000, "amount": 250000},
+        {"record_id": "inv_line_005",
+         "description": "A4 80gsm printing paper, 5 reams per carton",
+         "quantity": 20, "unit_price": 4000, "amount": 80000},
+        {"record_id": "inv_line_006",
+         "description": "Logitech wireless mouse and keyboard combo",
+         "quantity": 50, "unit_price": 5000, "amount": 250000},
+        {"record_id": "inv_line_007",
+         "description": "USB-C 65W laptop charger adapter",
+         "quantity": 5, "unit_price": 6000, "amount": 30000},
+        {"record_id": "inv_line_008",
+         "description": "HDMI cable 2m, 4K support",
+         "quantity": 15, "unit_price": 1200, "amount": 18000},
+    ]
+    return {"queries": queries, "targets": targets}
