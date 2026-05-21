@@ -138,7 +138,7 @@ def create_mode_b_dataset():
          "expected_invoice_line_id": "inv_line_003"},
         {"record_id": "do_line_004",
          "description": "Office chair, ergonomic mesh w/ lumbar",
-         "quantity": 8, "unit": "pcs",
+         "quantity": 8, "unit": "pcs",  # quantity mismatch vs inv_line_004 — deliberate stress case
          "expected_invoice_line_id": "inv_line_004"},
         {"record_id": "do_line_005",
          "description": "Printing paper A4 80gsm (carton of 5 reams)",
