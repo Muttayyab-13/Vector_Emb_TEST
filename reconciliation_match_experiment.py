@@ -184,3 +184,38 @@ def create_mode_b_dataset():
          "quantity": 15, "unit_price": 1200, "amount": 18000},
     ]
     return {"queries": queries, "targets": targets}
+
+
+# Field order + human-readable labels for building line-record embedding text.
+# Keys not in this list (record_id, expected_*, line_items, role) are excluded
+# so identifiers and ground-truth labels never drive semantic similarity.
+_FIELD_LABELS = [
+    ("merchant", "Merchant"),
+    ("vendor_name", "Vendor"),
+    ("customer_name", "Customer"),
+    ("invoice_number", "Invoice number"),
+    ("date", "Date"),
+    ("description", "Description"),
+    ("quantity", "Quantity"),
+    ("unit", "Unit"),
+    ("unit_price", "Unit price"),
+    ("amount", "Amount"),
+    ("total_amount", "Total amount"),
+    ("currency", "Currency"),
+]
+
+
+def record_to_text(record):
+    """Convert a single line record into readable, field-labeled embedding text.
+
+    Used for credit card lines, delivery order lines, and invoice line items.
+    Numeric fields are emitted as plain text only (embeddings-only — they are
+    not scored separately). Identifiers and `expected_*` keys are excluded.
+    """
+    lines = []
+    for key, label in _FIELD_LABELS:
+        value = record.get(key)
+        if value is None or value == "":
+            continue
+        lines.append(f"{label}: {value}")
+    return "\n".join(lines)

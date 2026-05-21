@@ -38,3 +38,27 @@ def test_mode_b_expected_ids_resolve():
     for q in data["queries"]:
         exp = q["expected_invoice_line_id"]
         assert exp in target_ids, f"{q['record_id']} -> {exp}"
+
+
+from reconciliation_match_experiment import record_to_text
+
+
+def test_record_to_text_is_field_labeled():
+    cc_line = create_mode_a_dataset()["queries"][0]
+    text = record_to_text(cc_line)
+    assert "Merchant: ABC TRADERS PMT" in text
+    assert "Amount: 250000" in text
+
+
+def test_record_to_text_excludes_ids_and_expected():
+    cc_line = create_mode_a_dataset()["queries"][0]
+    text = record_to_text(cc_line)
+    assert cc_line["record_id"] not in text
+    assert "expected" not in text.lower()
+
+
+def test_record_to_text_skips_empty_fields():
+    record = {"record_id": "x", "merchant": "ACME", "currency": ""}
+    text = record_to_text(record)
+    assert "Merchant: ACME" in text
+    assert "Currency:" not in text
