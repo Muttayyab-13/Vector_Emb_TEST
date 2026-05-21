@@ -20,6 +20,15 @@ Each query carries a labeled ground-truth answer, so accuracy is auto-scored.
 Sibling experiment to embedding_match_experiment.py (invoice/SOA matching).
 """
 
+import hashlib
+
+import chromadb
+
+from embedding_match_experiment import get_embeddings, EMBEDDING_MODEL
+
+# ChromaDB persists embeddings here so re-runs do not re-call the OpenAI API.
+CHROMA_DIR = "./chroma_db"
+
 # Best-similarity below this is reported as "no match". Placeholder value —
 # tune after the first run by inspecting the printed scores.
 NO_MATCH_THRESHOLD = 0.35
@@ -281,3 +290,174 @@ def evaluate_query(expected_id, ranked_matches, threshold=NO_MATCH_THRESHOLD):
         "hit_top3": (not predicted_no_match) and expected_id in top3_ids,
         "predicted_no_match": predicted_no_match,
     }
+
+
+def _text_hash(text):
+    """Stable hash of embedding text + model, used to cache-invalidate Chroma."""
+    return hashlib.sha256(
+        f"{EMBEDDING_MODEL}\n{text}".encode("utf-8")
+    ).hexdigest()
+
+
+def _summary(record):
+    """Short human-readable label for printing a record."""
+    parts = []
+    for key in ("merchant", "vendor_name", "description"):
+        if record.get(key):
+            parts.append(str(record[key]))
+            break
+    for key in ("amount", "total_amount"):
+        if record.get(key) not in (None, ""):
+            parts.append(f"{record[key]} {record.get('currency', '')}".strip())
+            break
+    return " | ".join(parts) if parts else record["record_id"]
+
+
+def build_index(entries, collection_name):
+    """Embed entries and persist them to a ChromaDB collection (cosine space).
+
+    `entries` is a list of {"record_id", "text", "metadata"} dicts. Records
+    already stored with a matching text+model hash are reused (no API call),
+    so re-runs are free unless a record's text or the model changed.
+    """
+    client = chromadb.PersistentClient(path=CHROMA_DIR)
+    collection = client.get_or_create_collection(
+        name=collection_name,
+        metadata={"hnsw:space": "cosine"},
+    )
+
+    existing = collection.get()
+    existing_hash = {
+        rid: (md or {}).get("text_hash")
+        for rid, md in zip(existing["ids"], existing["metadatas"] or [])
+    }
+
+    ids, texts, metadatas = [], [], []
+    for entry in entries:
+        text = entry["text"]
+        text_hash = _text_hash(text)
+        if existing_hash.get(entry["record_id"]) == text_hash:
+            continue  # already embedded with current text + model
+        meta = dict(entry["metadata"])
+        meta["text_hash"] = text_hash
+        ids.append(entry["record_id"])
+        texts.append(text)
+        metadatas.append(meta)
+
+    if ids:
+        embeddings = get_embeddings(texts)
+        collection.upsert(
+            ids=ids, embeddings=embeddings,
+            documents=texts, metadatas=metadatas,
+        )
+        print(f"[{collection_name}] embedded {len(ids)} new/changed record(s); "
+              f"{len(entries) - len(ids)} reused from cache.")
+    else:
+        print(f"[{collection_name}] all {len(entries)} records reused from cache.")
+    return collection
+
+
+def find_matches(collection, query_record_id, top_k=5):
+    """Return the top-k target records most similar to a query record.
+
+    Retrieval is embeddings-only cosine similarity. The `where` filter keeps
+    only role=target records, so a query never matches itself or another query.
+    similarity_score is reported as (1 - cosine_distance).
+    """
+    src = collection.get(ids=[query_record_id], include=["embeddings"])
+    if not src["ids"]:
+        raise ValueError(f"Query record '{query_record_id}' not in index.")
+    embedding = src["embeddings"][0]
+
+    result = collection.query(
+        query_embeddings=[embedding],
+        n_results=top_k,
+        where={"role": "target"},
+    )
+
+    matches = []
+    for rid, distance, meta in zip(
+        result["ids"][0], result["distances"][0], result["metadatas"][0]
+    ):
+        matches.append({
+            "record_id": rid,
+            "score": round(1 - distance, 4),
+            "summary": meta.get("summary", ""),
+        })
+    return matches
+
+
+def run_mode(mode_label, dataset, expected_key, collection_name):
+    """Index one mode's records, run every query, print results and hit rates.
+
+    Queries and targets share one collection, tagged by a `role` metadata
+    field. Invoice targets (those with `line_items`) are embedded as a whole-
+    document blob; everything else is embedded as a field-labeled line record.
+    """
+    queries = dataset["queries"]
+    targets = dataset["targets"]
+
+    entries = []
+    for q in queries:
+        entries.append({
+            "record_id": q["record_id"],
+            "text": record_to_text(q),
+            "metadata": {"role": "query", "summary": _summary(q)},
+        })
+    for t in targets:
+        text = invoice_to_document_text(t) if "line_items" in t else record_to_text(t)
+        entries.append({
+            "record_id": t["record_id"],
+            "text": text,
+            "metadata": {"role": "target", "summary": _summary(t)},
+        })
+
+    collection = build_index(entries, collection_name)
+
+    print("\n" + "=" * 72)
+    print(mode_label)
+    print("=" * 72)
+
+    hits_top1 = hits_top3 = 0
+    for q in queries:
+        matches = find_matches(collection, q["record_id"], top_k=5)
+        expected_id = q[expected_key]
+        verdict = evaluate_query(expected_id, matches)
+        hits_top1 += int(verdict["hit_top1"])
+        hits_top3 += int(verdict["hit_top3"])
+
+        status = "HIT " if verdict["hit_top1"] else (
+            "top3" if verdict["hit_top3"] else "MISS")
+        print(f"\n[{status}] {q['record_id']}: {_summary(q)}")
+        print(f"  expected: {expected_id}")
+        if verdict["predicted_no_match"]:
+            print(f"  predicted: NO MATCH (best score below {NO_MATCH_THRESHOLD})")
+        for rank, m in enumerate(matches, start=1):
+            mark = "  <-- expected" if m["record_id"] == expected_id else ""
+            print(f"  {rank}. {m['score']:.4f}  {m['record_id']}  "
+                  f"{m['summary']}{mark}")
+
+    n = len(queries)
+    print(f"\n--- {mode_label} summary ---")
+    print(f"  top-1 hit rate: {hits_top1}/{n} ({hits_top1 / n:.0%})")
+    print(f"  top-3 hit rate: {hits_top3}/{n} ({hits_top3 / n:.0%})")
+
+
+def run():
+    """Run both matching modes and print accuracy summaries."""
+    print(f"Model: {EMBEDDING_MODEL}  |  Retrieval: cosine similarity only")
+    print("Embeddings-only: no amount / invoice-number / date / vendor scoring.")
+    print(f"No-match threshold: {NO_MATCH_THRESHOLD}")
+
+    run_mode(
+        "MODE A — credit card line  ->  whole invoice document",
+        create_mode_a_dataset(), "expected_invoice_id", "reconciliation",
+    )
+    run_mode(
+        "MODE B — delivery order line  ->  invoice line",
+        create_mode_b_dataset(), "expected_invoice_line_id", "line_matching",
+    )
+
+
+if __name__ == "__main__":
+    run()
